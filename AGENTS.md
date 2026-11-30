@@ -92,6 +92,9 @@ holds an active change: the PR archives it before it merges.
 - **Results go to files.** A subagent writes its work down and replies one line with the path;
   `manager` passes paths, never content.
 - **Three review rounds at most.** The fourth blocks the change.
+- **A finding that repeats becomes a check.** A mechanical finding `review.md` already logged
+  once in `5.-Decisions-and-Known-Issues.md` gets named as a lint/ast-grep rule candidate on
+  its second occurrence, not repeated as prose a third time.
 - **Randomness is seeded.**
 - **Read the wiki before the code**, and follow its anchors straight to the symbol.
 - **Only `manager` writes to GitHub.** Before the PR, only task amendments and `blocked`.

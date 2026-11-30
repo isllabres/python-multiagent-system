@@ -33,6 +33,10 @@ rule.
   narrowly, not by turning things into `Any`.
 - mypy is advisory in this project: run it on what you touch and report what it says; never
   silence it to make it green.
+- Every escape hatch names why: `# noqa` carries the rule code and the reason, same as
+  `# type: ignore`; a skipped or `xfail` test says what is missing, not just that it fails.
+  *Why: an unexplained hatch is a hole the next agent walks through without knowing it is
+  there.*
 - Public functions and classes have a docstring: what it does, arguments, return, what it raises
   (Google style unless the project already uses another).
 

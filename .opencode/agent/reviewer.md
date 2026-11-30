@@ -61,6 +61,10 @@ Evidence, not taste: every finding states its consequence, and without one it is
 minor. The project's conventions beat the rubric. Three real findings are worth more than
 thirty nitpicks.
 
+A mechanical finding already logged once in `5.-Decisions-and-Known-Issues.md` names the
+ruff/ast-grep rule that would catch it next time, instead of repeating the same note a third
+time.
+
 ## Verdict
 
 APPROVED only with C1–C8 ticked and no blocker open. Otherwise CHANGES_REQUESTED. Reply one
