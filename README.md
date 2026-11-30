@@ -37,6 +37,7 @@ git -C ~/code/python-multiagent-system archive "$latest" .opencode AGENTS.md | t
 cd ~/code/my-project
 uv add --dev pytest ruff mypy
 npm install -g @fission-ai/openspec@latest        # or: brew install openspec
+npm install --prefix .opencode                    # the Stop-gate plugin's own SDK
 gh auth status
 
 # 4. Set up OpenSpec (openspec init --tools none) and add this layer's rules to its config
@@ -134,7 +135,7 @@ free lunch here — but if you want to test a cheaper model on `reviewer` withou
 - **The wiki starts empty.** `wiki-generator` creates `wiki/` on its first call, and `check_wiki.py`
   reports missing pages until then.
 - **Your layout is respected.** The layer never creates `src/` or `tests/`; it creates only its own
-  output: `openspec/` (when the project does not have it) and `wiki/`.
+  output: `openspec/` (when the project does not have it), `wiki/` and `tokenomics.md`.
 
 ### Upgrading from the Claude Code version
 
@@ -155,7 +156,10 @@ python3 .opencode/skills/distribution/scripts/layer_sync.py upgrade   # pull in 
 with `git merge-file` against the upstream change, and a real conflict — both sides touched the
 same lines — is left with `<<<<<<<` markers for you to resolve, exactly like a `git merge`.
 Nothing is committed; review `git diff` and commit it yourself. Pass `--to vX.Y.Z` to stop short
-of the latest release. Details in `.opencode/skills/distribution/SKILL.md`.
+of the latest release. Details in `.opencode/skills/distribution/SKILL.md`. One case it does not
+handle: if you installed with the `@AGENTS.multiagent.md` pattern (*Before you start*), it still
+merges `AGENTS.md` at your project's root, not `AGENTS.multiagent.md` — re-export that file by
+hand, the same command as at install.
 
 ### Sending a fix upstream
 
@@ -376,7 +380,7 @@ AGENTS.md                 The contract: the map and the hard rules.
   agent/*.md              The five agents.
   command/*.md            The four commands, with the scripts, tests and example that go with them.
   skills/*/SKILL.md       The four reference skills.
-  plugin/stop-gate.ts     The Stop-gate plugin.
+  plugin/stop-gate.ts     The Stop-gate plugin, with its own regression tests in plugin/tests/.
 ```
 
 And in your project, once it is used:
