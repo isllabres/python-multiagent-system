@@ -1,6 +1,6 @@
 ---
 name: sdd
-description: How this layer does spec-driven development on top of OpenSpec — the GitHub issue as the source of truth and openspec/changes/<id>/ as its mirror on the branch <n>-<change-id>; the rules for proposal, delta specs, design and tasks; one test per scenario, written and seen failing before the code; the states a change goes through; the reviewer's checkpoints; and sdd.py, which checks all of it. Loaded by manager, implementer and reviewer.
+description: How this layer does spec-driven development on top of OpenSpec — the GitHub issue as the source of truth and openspec/changes/<id>/ as its mirror on the branch <n>-<change-id>; the rules for proposal, delta specs, design and tasks; slices of at most three tests per code task, red before green and seen failing; the size budget with its approved exception; the strict Ruff rules on touched code; the states a change goes through; the reviewer's checkpoints C1–C9; and sdd.py, which checks all of it. Loaded by manager, implementer and reviewer.
 ---
 
 # Spec-driven development on OpenSpec
