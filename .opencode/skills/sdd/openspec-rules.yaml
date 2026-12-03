@@ -6,17 +6,21 @@ rules:
   specs:
     - "One observable behaviour per requirement, stated with a single SHALL or MUST. Never write should or may in a requirement."
     - "Every scenario is binary and uses concrete values, written as - **WHEN** ... and - **THEN** ..., with - **GIVEN** ... when it needs a precondition."
+    - "For a requirement that takes numbers, text, dates or collections from outside, add one scenario per boundary class that applies: NaN or infinite, negative or zero numbers; blank or whitespace-only text; impossible calendar dates; duplicate entries; records dated after the reference date. Name under Decisions, with the reason, a class that does not apply."
   design:
     - "Always write design.md, even for a small change."
     - "Add a Files section (## Files) listing every file the change touches, one per line, as - `path` — modify or - `path` — new."
     - "Under Decisions, name at least one alternative you discarded and why."
+    - "More than 10 scenarios or more than 500 production lines: split the change, or add a `## Size exception` with the reason the person approved."
   tasks:
     - "One group per requirement, headed ## N. Requirement: <exact requirement name>. A REMOVED requirement gets a group with a [remove] task."
     - "Start every task with its kind: [test], [guard], [code] or [remove]."
-    - "In each group, one [test] task per scenario, before any [code] task, written as - [ ] N.k [test] `tests/<file>.py::<test_name>` — Scenario: <exact scenario name>."
+    - "One [test] task per scenario; a [code] task follows at most three [test] tasks since the group's previous [code] task; no [test] task after the group's last [code] task."
     - "A [guard] task names a test that already passes and must keep passing: use it for behaviour a refactor must preserve."
 operations:
   apply:
     guidance:
-      - "Red before green: run each [test] task's test, see it fail because the behaviour is missing, commit it, and only then write the [code] task."
+      - "Red before green, one slice at a time: run each [test] task's test, see it fail because the behaviour is missing, commit it, and only then write the [code] task that closes that slice."
       - "A code commit never touches a test."
+      - "A green commit changes at most 200 production lines."
+# end of python-multiagent-system rules

@@ -29,6 +29,7 @@ Every problem is one line; the exit status is 1 if there is any.
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import difflib
 import functools
@@ -60,9 +61,17 @@ MAX_ROUNDS = 3
 MAX_BODY = 65536
 BUDGET_MULTIPLIER = 3
 BUDGET_MIN_SAMPLE = 3
+MAX_TESTS_PER_CODE = 3
+MAX_GREEN_LINES = 200
+WARN_CHANGE_LINES = 250
+MAX_CHANGE_LINES = 500
+MAX_SCENARIOS = 10
 REFUSED = "Archive would refuse"
 CONFIG_FILES = ("pyproject.toml", "setup.cfg", "pytest.ini", "tox.ini", "uv.lock")
 KIND_OF = {"red": "test", "guard": "guard", "green": "code", "remove": "remove"}
+PRODUCTION_SUFFIXES = (".py", ".pyi", ".ts", ".tsx", ".js", ".mjs", ".cjs")
+STRICT_SELECT = "B,C90,PLR0911,PLR0912,PLR0913,PLR0915,SIM"
+CLOSING_MARKER = "# end of python-multiagent-system rules"
 
 CHANGE_MARK = re.compile(r"<!-- openspec:change ([a-z0-9][a-z0-9-]*) -->")
 FILE_OPEN = "<!-- openspec:file {} -->"
@@ -93,6 +102,10 @@ FLOW = re.compile(
     r"^(red|guard|green|remove|spec|wiki)\(#(\d+)(?:-(\d+)\.(\d+))?\): \S"
 )
 SCHEMA = re.compile(r"(?m)^schema:\s*(\S+)")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+RENAME_ARROW = re.compile(r"\{(.*) => (.*)\}")
+SIZE_EXCEPTION = re.compile(r"(?m)^## Size exception\s*\n+(.*?)(?=\n## |\Z)", re.S)
+SIZE_PATTERNS = ("production lines, more than", "scenarios, more than")
 
 
 class SddError(Exception):
@@ -373,6 +386,95 @@ def format_problems(cdir: Path) -> list[str]:
     return problems
 
 
+def _task_kind_problems(group: Group) -> list[str]:
+    problems = []
+    for task in group.tasks:
+        where = f"tasks.md:{task.line}: task {task.number}"
+        if task.kind is None:
+            problems.append(
+                f"{where} has no kind: start it with [test], [guard], [code] or [remove]"
+            )
+        if task.group != group.number:
+            problems.append(f"{where} sits under group {group.number}")
+        if task.kind in ("test", "guard") and not task.test_id:
+            problems.append(f"{where} names no test as `path.py::test_name`")
+        if task.kind == "test" and not group.requirement:
+            problems.append(f"{where} is a [test] outside a `Requirement:` group")
+    return problems
+
+
+def _slice_problems(group: Group) -> list[str]:
+    """A [test]/[guard] task with no later [code] task of its group, and over-sized slices."""
+    problems = []
+    kinds = [task.kind for task in group.tasks]
+    code_positions = [i for i, kind in enumerate(kinds) if kind == "code"]
+    late = [
+        task.number
+        for i, task in enumerate(group.tasks)
+        if task.kind in ("test", "guard")
+        and any(position < i for position in code_positions)
+        and not any(position > i for position in code_positions)
+    ]
+    if late:
+        problems.append(
+            f"tasks.md: group {group.number}: {', '.join(late)} come after a [code] task"
+        )
+    since_code = 0
+    for task in group.tasks:
+        if task.kind == "test":
+            since_code += 1
+        elif task.kind == "code":
+            if since_code > MAX_TESTS_PER_CODE:
+                problems.append(
+                    f"[code] task {task.number} follows {since_code} [test] tasks, "
+                    f"more than {MAX_TESTS_PER_CODE}"
+                )
+            since_code = 0
+    return problems
+
+
+def _group_problems(group: Group, names: list[str]) -> list[str]:
+    problems = _task_kind_problems(group) + _slice_problems(group)
+    if group.requirement and group.requirement not in names:
+        problems.append(
+            f"tasks.md: group {group.number} names '{group.requirement}', which no delta spec has"
+        )
+    return problems
+
+
+def _requirement_problems(req: Requirement, group: Group | None) -> list[str]:
+    if group is None:
+        return [
+            f"specs/{req.capability}/spec.md: '{req.name}' has no "
+            f"`## N. Requirement: {req.name}` group in tasks.md"
+        ]
+    if req.op == "REMOVED":
+        if any(task.kind == "remove" for task in group.tasks):
+            return []
+        return [
+            f"tasks.md: group {group.number}: removed '{req.name}' has no [remove] task"
+        ]
+    problems = []
+    named = [task.scenario for task in group.tasks if task.kind == "test"]
+    for scenario in req.scenarios:
+        count = named.count(scenario)
+        if count != 1:
+            problems.append(
+                f"tasks.md: group {group.number}: scenario '{scenario}' has {count} [test] "
+                "tasks, expected one"
+            )
+    for scenario in sorted({s or "" for s in named} - set(req.scenarios)):
+        problems.append(
+            f"tasks.md: group {group.number}: a [test] task names "
+            f"{repr(scenario) if scenario else 'no scenario'}, not one of '{req.name}'"
+        )
+    if not any(task.kind == "code" for task in group.tasks):
+        problems.append(
+            f"tasks.md: group {group.number}: '{req.name}' has no [code] task"
+        )
+    return problems
+
+
 def traceability(cdir: Path) -> list[str]:
     groups = parse_tasks((cdir / "tasks.md").read_text())
     requirements = parse_deltas(cdir)
@@ -382,66 +484,14 @@ def traceability(cdir: Path) -> list[str]:
         problems.append(
             f"specs: requirement '{name}' appears twice: group names must be unique"
         )
+    total_scenarios = sum(len(req.scenarios) for req in requirements)
+    if total_scenarios > MAX_SCENARIOS:
+        problems.append(f"{total_scenarios} scenarios, more than {MAX_SCENARIOS}")
     by_name = {group.requirement: group for group in groups if group.requirement}
     for group in groups:
-        for task in group.tasks:
-            where = f"tasks.md:{task.line}: task {task.number}"
-            if task.kind is None:
-                problems.append(
-                    f"{where} has no kind: start it with [test], [guard], [code] or [remove]"
-                )
-            if task.group != group.number:
-                problems.append(f"{where} sits under group {group.number}")
-            if task.kind in ("test", "guard") and not task.test_id:
-                problems.append(f"{where} names no test as `path.py::test_name`")
-            if task.kind == "test" and not group.requirement:
-                problems.append(f"{where} is a [test] outside a `Requirement:` group")
-        kinds = [task.kind for task in group.tasks]
-        if "code" in kinds:
-            late = [
-                t.number
-                for t in group.tasks[kinds.index("code") :]
-                if t.kind in ("test", "guard")
-            ]
-            if late:
-                problems.append(
-                    f"tasks.md: group {group.number}: {', '.join(late)} come after a [code] task"
-                )
-        if group.requirement and group.requirement not in names:
-            problems.append(
-                f"tasks.md: group {group.number} names '{group.requirement}', which no delta spec has"
-            )
+        problems += _group_problems(group, names)
     for req in requirements:
-        group = by_name.get(req.name)
-        if group is None:
-            problems.append(
-                f"specs/{req.capability}/spec.md: '{req.name}' has no "
-                f"`## N. Requirement: {req.name}` group in tasks.md"
-            )
-            continue
-        if req.op == "REMOVED":
-            if not any(task.kind == "remove" for task in group.tasks):
-                problems.append(
-                    f"tasks.md: group {group.number}: removed '{req.name}' has no [remove] task"
-                )
-            continue
-        named = [task.scenario for task in group.tasks if task.kind == "test"]
-        for scenario in req.scenarios:
-            count = named.count(scenario)
-            if count != 1:
-                problems.append(
-                    f"tasks.md: group {group.number}: scenario '{scenario}' has {count} [test] "
-                    "tasks, expected one"
-                )
-        for scenario in sorted({s or "" for s in named} - set(req.scenarios)):
-            problems.append(
-                f"tasks.md: group {group.number}: a [test] task names "
-                f"{repr(scenario) if scenario else 'no scenario'}, not one of '{req.name}'"
-            )
-        if not any(task.kind == "code" for task in group.tasks):
-            problems.append(
-                f"tasks.md: group {group.number}: '{req.name}' has no [code] task"
-            )
+        problems += _requirement_problems(req, by_name.get(req.name))
     return problems
 
 
@@ -708,6 +758,186 @@ def is_test_file(path: str) -> bool:
     )
 
 
+def task_slices(groups: list[Group]) -> dict[str, str]:
+    """Each task's slice id: the number of the [code] task that closes its slice.
+
+    Tasks after a group's last [code] task get no entry; traceability already flags them.
+    """
+    mapping: dict[str, str] = {}
+    for group in groups:
+        pending: list[str] = []
+        for task in group.tasks:
+            if task.kind == "code":
+                for number in pending:
+                    mapping[number] = task.number
+                mapping[task.number] = task.number
+                pending = []
+            else:
+                pending.append(task.number)
+    return mapping
+
+
+def numstat_path(raw: str) -> str:
+    """The new path of a `git diff --numstat -M` third field, rename arrows resolved."""
+    match = RENAME_ARROW.search(raw)
+    if match:
+        return raw[: match.start()] + match[2] + raw[match.end() :]
+    return raw.rpartition(" => ")[2] if " => " in raw else raw
+
+
+def production_lines(numstat_output: str) -> int:
+    """Added plus deleted lines of the production source files a numstat listing names."""
+    total = 0
+    for line in numstat_output.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3:
+            continue
+        added, deleted, raw_path = fields
+        if added == "-" or deleted == "-":
+            continue
+        path = numstat_path(raw_path)
+        if PurePosixPath(path).suffix not in PRODUCTION_SUFFIXES or is_test_file(path):
+            continue
+        total += int(added) + int(deleted)
+    return total
+
+
+def commit_production_lines(root: Path, sha: str) -> int:
+    done = git(
+        root, "diff-tree", "--root", "--no-commit-id", "--numstat", "-M", "-r", sha
+    )
+    return production_lines(done.stdout)
+
+
+def change_production_lines(root: Path, base: str) -> int:
+    done = git(root, "diff", "--numstat", "-M", f"{base}...HEAD")
+    return production_lines(done.stdout)
+
+
+def size_exception(cdir: Path) -> str | None:
+    """The text of design.md's `## Size exception` section, or None when absent or empty."""
+    design = cdir / "design.md"
+    if not design.is_file():
+        return None
+    match = SIZE_EXCEPTION.search(design.read_text())
+    text = match[1].strip() if match else ""
+    return text or None
+
+
+def is_size_problem(problem: str) -> bool:
+    return any(pattern in problem for pattern in SIZE_PATTERNS)
+
+
+def apply_size_exception(
+    cdir: Path, problems: list[str]
+) -> tuple[list[str], list[str]]:
+    """Size problems become `note: size exception: ...` notes when design.md approves one."""
+    reason = size_exception(cdir)
+    if reason is None:
+        return problems, []
+    kept, notes = [], []
+    for problem in problems:
+        if is_size_problem(problem):
+            notes.append(f"note: size exception: {problem}")
+        else:
+            kept.append(problem)
+    return kept, notes
+
+
+def changed_production_files(root: Path, base: str) -> list[str]:
+    """The production .py files the change modified, and that still exist."""
+    done = git(root, "diff", "--name-only", "-M", "--diff-filter=d", f"{base}...HEAD")
+    return [
+        path
+        for path in done.stdout.splitlines()
+        if path.endswith(".py") and not is_test_file(path) and (root / path).is_file()
+    ]
+
+
+def added_rows(root: Path, base: str, path: str) -> set[int]:
+    """The new-file row numbers `<base>...HEAD` added to one file."""
+    done = git(root, "diff", "-U0", "-M", f"{base}...HEAD", "--", path)
+    rows: set[int] = set()
+    line_no = 0
+    for raw in done.stdout.splitlines():
+        if raw.startswith("@@"):
+            match = HUNK.match(raw)
+            line_no = int(match[1]) if match else 0
+        elif raw.startswith(("+++", "---")):
+            continue
+        elif raw.startswith("+"):
+            rows.add(line_no)
+            line_no += 1
+    return rows
+
+
+def function_spans(source: str) -> list[tuple[int, int]]:
+    """Each function's (def line, last line), including async functions."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    return [
+        (node.lineno, node.end_lineno or node.lineno)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+
+
+def ruff_command() -> list[str] | None:
+    if shutil.which("ruff"):
+        return ["ruff"]
+    if shutil.which("uv"):
+        return ["uv", "run", "ruff"]
+    return None
+
+
+def strict_violations(root: Path, base: str) -> list[str]:
+    """Ruff's strict rules on the production .py files the change touched.
+
+    Reports only a violation whose own rows, or whose function's span when the violation
+    sits on that function's def line, contain a row the change added.
+    """
+    paths = changed_production_files(root, base)
+    if not paths:
+        return []
+    exe = ruff_command()
+    if exe is None:
+        return ["cannot run the strict rules: ruff not found (uv not found either)"]
+    done = run(
+        [*exe, "check", "--select", STRICT_SELECT, "--output-format", "json", *paths],
+        root,
+    )
+    try:
+        items = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        text = (done.stderr or done.stdout).strip().splitlines()
+        return [
+            f"ruff check --select {STRICT_SELECT}: {text[0] if text else 'no output'}"
+        ]
+    problems = []
+    added_cache: dict[str, set[int]] = {}
+    spans_cache: dict[str, list[tuple[int, int]]] = {}
+    for item in items:
+        path = item.get("filename", "")
+        if path not in added_cache:
+            added_cache[path] = added_rows(root, base, path)
+            spans_cache[path] = function_spans((root / path).read_text())
+        added = added_cache[path]
+        row = item.get("location", {}).get("row", 0)
+        end_row = item.get("end_location", {}).get("row", row)
+        own = any(line in added for line in range(row, end_row + 1))
+        spanned = any(
+            start == row and any(start <= line <= finish for line in added)
+            for start, finish in spans_cache[path]
+        )
+        if own or spanned:
+            problems.append(
+                f"{path}:{row}: {item.get('code', '')} {item.get('message', '')}"
+            )
+    return problems
+
+
 def history(root: Path, base: str) -> list[Commit]:
     done = git(
         root,
@@ -732,110 +962,196 @@ def history(root: Path, base: str) -> list[Commit]:
     return commits
 
 
+@dataclass
+class DisciplineContext:
+    root: Path
+    issue: int
+    tasks: dict[str, Task]
+    slices: dict[str, str]
+    tasks_file: str
+    first: dict[tuple[str, int, str], int] = field(default_factory=dict)
+
+
+@dataclass
+class TaskCommit:
+    commit: Commit
+    index: int
+    task: Task
+    prefix: str
+    group_number: int
+    slice_id: str
+
+
+def _spec_or_wiki_problems(
+    label: str, commit: Commit, prefix: str, flow: re.Match[str]
+) -> list[str]:
+    home = "openspec/" if prefix == "spec" else "wiki/"
+    outside = [
+        path
+        for path in commit.files
+        if not path.startswith(home)
+        and not (prefix == "spec" and path == "tokenomics.md")
+    ]
+    problems = []
+    if flow[3]:
+        problems.append(f"{label}: a {prefix} commit names the issue, not a task")
+    if outside:
+        problems.append(f"{label}: touches {', '.join(outside)}, outside {home}")
+    return problems
+
+
+def _red_commit_problems(
+    ctx: DisciplineContext, label: str, tc: TaskCommit, configs: list[str]
+) -> list[str]:
+    problems = []
+    other = [
+        path
+        for path in tc.commit.files
+        if not is_test_file(path)
+        and path != ctx.tasks_file
+        and path not in configs
+        and not path.startswith("openspec/")
+    ]
+    if other:
+        problems.append(
+            f"{label}: a {tc.prefix} commit touches tests and tasks.md only, not {', '.join(other)}"
+        )
+    key = ("green", tc.group_number, tc.slice_id)
+    if key in ctx.first and "Review: round" not in tc.commit.body:
+        problems.append(
+            f"{label}: changes a test of group {tc.group_number} after its green commit "
+            "without citing `Review: round k #n`"
+        )
+    ctx.first.setdefault(("test", tc.group_number, tc.slice_id), tc.index)
+    return problems
+
+
+def _green_commit_problems(
+    ctx: DisciplineContext, label: str, tc: TaskCommit
+) -> list[str]:
+    problems = []
+    tests = [path for path in tc.commit.files if is_test_file(path)]
+    if tests:
+        problems.append(
+            f"{label}: a green commit never touches a test: {', '.join(tests)}"
+        )
+    lines = commit_production_lines(ctx.root, tc.commit.sha)
+    if lines > MAX_GREEN_LINES:
+        problems.append(
+            f"{label}: changes {lines} production lines, more than {MAX_GREEN_LINES}"
+        )
+    ctx.first.setdefault(("green", tc.group_number, tc.slice_id), tc.index)
+    return problems
+
+
+def _task_commit_problems(
+    ctx: DisciplineContext, label: str, tc: TaskCommit
+) -> tuple[list[str], list[str]]:
+    problems: list[str] = []
+    notes: list[str] = []
+    if tc.task.kind != KIND_OF[tc.prefix]:
+        problems.append(
+            f"{label}: task {tc.task.number} is [{tc.task.kind}]; "
+            f"{tc.prefix} is for [{KIND_OF[tc.prefix]}]"
+        )
+    spec_files = [
+        path
+        for path in tc.commit.files
+        if path.startswith("openspec/") and path != ctx.tasks_file
+    ]
+    if spec_files:
+        problems.append(
+            f"{label}: changes {', '.join(spec_files)}: only spec(#{ctx.issue}) commits do"
+        )
+    configs = [
+        path for path in tc.commit.files if PurePosixPath(path).name in CONFIG_FILES
+    ]
+    if configs:
+        notes.append(
+            f"note: {label} changes {', '.join(configs)}: check it skips or deselects nothing"
+        )
+    if tc.prefix in ("red", "guard"):
+        problems += _red_commit_problems(ctx, label, tc, configs)
+    elif tc.prefix == "green":
+        problems += _green_commit_problems(ctx, label, tc)
+    return problems, notes
+
+
+def _flow_commit_problems(
+    ctx: DisciplineContext, commit: Commit, index: int
+) -> tuple[list[str], list[str], str | None]:
+    """Problems and notes for one commit; the task number it names, if any."""
+    label = f"commit {commit.sha} '{commit.subject}'"
+    flow = FLOW.match(commit.subject)
+    if not flow:
+        return (
+            [
+                f"{label}: not a flow commit: red|guard|green|remove|spec|wiki(#{ctx.issue}…)"
+            ],
+            [],
+            None,
+        )
+    prefix, number = flow[1], int(flow[2])
+    problems = (
+        [f"{label}: names #{number}, this branch is #{ctx.issue}"]
+        if number != ctx.issue
+        else []
+    )
+    if prefix in ("spec", "wiki"):
+        return problems + _spec_or_wiki_problems(label, commit, prefix, flow), [], None
+    if not flow[3]:
+        return [*problems, f"{label}: names no task (#{ctx.issue}-N.k)"], [], None
+    number_text, group_number = f"{flow[3]}.{flow[4]}", int(flow[3])
+    task = ctx.tasks.get(number_text)
+    if task is None:
+        return [*problems, f"{label}: task {number_text} is not in tasks.md"], [], None
+    slice_id = ctx.slices.get(number_text, number_text)
+    tc = TaskCommit(commit, index, task, prefix, group_number, slice_id)
+    found, notes = _task_commit_problems(ctx, label, tc)
+    return problems + found, notes, number_text
+
+
+def _red_before_green_problems(
+    groups: list[Group], ctx: DisciplineContext
+) -> list[str]:
+    problems = []
+    for group in groups:
+        for code_number in {t.number for t in group.tasks if t.kind == "code"}:
+            red = ctx.first.get(("test", group.number, code_number))
+            green = ctx.first.get(("green", group.number, code_number))
+            tested = any(
+                ctx.slices.get(t.number) == code_number and t.kind in ("test", "guard")
+                for t in group.tasks
+            )
+            if tested and green is not None and (red is None or red > green):
+                problems.append(
+                    f"group {group.number}: its first green commit comes before its red one"
+                )
+    return problems
+
+
 def discipline(
     root: Path, groups: list[Group], issue: int, change_id: str, base: str
 ) -> tuple[list[str], list[str]]:
     """Commit discipline on base..HEAD: problems, and notes for the reviewer."""
-    tasks = {task.number: task for task in all_tasks(groups)}
-    tasks_file = f"openspec/changes/{change_id}/tasks.md"
+    ctx = DisciplineContext(
+        root=root,
+        issue=issue,
+        tasks={task.number: task for task in all_tasks(groups)},
+        slices=task_slices(groups),
+        tasks_file=f"openspec/changes/{change_id}/tasks.md",
+    )
     problems: list[str] = []
     notes: list[str] = []
-    first: dict[tuple[str, int], int] = {}
     named: set[str] = set()
     for index, commit in enumerate(history(root, base)):
-        label = f"commit {commit.sha} '{commit.subject}'"
-        flow = FLOW.match(commit.subject)
-        if not flow:
-            problems.append(
-                f"{label}: not a flow commit: red|guard|green|remove|spec|wiki(#{issue}…)"
-            )
-            continue
-        prefix, number = flow[1], int(flow[2])
-        if number != issue:
-            problems.append(f"{label}: names #{number}, this branch is #{issue}")
-        if prefix in ("spec", "wiki"):
-            home = "openspec/" if prefix == "spec" else "wiki/"
-            outside = [
-                path
-                for path in commit.files
-                if not path.startswith(home)
-                and not (prefix == "spec" and path == "tokenomics.md")
-            ]
-            if flow[3]:
-                problems.append(
-                    f"{label}: a {prefix} commit names the issue, not a task"
-                )
-            if outside:
-                problems.append(
-                    f"{label}: touches {', '.join(outside)}, outside {home}"
-                )
-            continue
-        if not flow[3]:
-            problems.append(f"{label}: names no task (#{issue}-N.k)")
-            continue
-        number_text, group = f"{flow[3]}.{flow[4]}", int(flow[3])
-        task = tasks.get(number_text)
-        if task is None:
-            problems.append(f"{label}: task {number_text} is not in tasks.md")
-            continue
-        named.add(number_text)
-        if task.kind != KIND_OF[prefix]:
-            problems.append(
-                f"{label}: task {number_text} is [{task.kind}]; {prefix} is for [{KIND_OF[prefix]}]"
-            )
-        spec_files = [
-            path
-            for path in commit.files
-            if path.startswith("openspec/") and path != tasks_file
-        ]
-        if spec_files:
-            problems.append(
-                f"{label}: changes {', '.join(spec_files)}: only spec(#{issue}) commits do"
-            )
-        configs = [
-            path for path in commit.files if PurePosixPath(path).name in CONFIG_FILES
-        ]
-        if configs:
-            notes.append(
-                f"note: {label} changes {', '.join(configs)}: check it skips or deselects nothing"
-            )
-        if prefix in ("red", "guard"):
-            other = [
-                path
-                for path in commit.files
-                if not is_test_file(path)
-                and path != tasks_file
-                and path not in configs
-                and not path.startswith("openspec/")
-            ]
-            if other:
-                problems.append(
-                    f"{label}: a {prefix} commit touches tests and tasks.md only, not {', '.join(other)}"
-                )
-            if ("green", group) in first and "Review: round" not in commit.body:
-                problems.append(
-                    f"{label}: changes a test of group {group} after its green commit "
-                    "without citing `Review: round k #n`"
-                )
-            first.setdefault(("test", group), index)
-        elif prefix == "green":
-            tests = [path for path in commit.files if is_test_file(path)]
-            if tests:
-                problems.append(
-                    f"{label}: a green commit never touches a test: {', '.join(tests)}"
-                )
-            first.setdefault(("green", group), index)
-    for group in groups:
-        red, green = (
-            first.get(("test", group.number)),
-            first.get(("green", group.number)),
-        )
-        tested = any(task.kind in ("test", "guard") for task in group.tasks)
-        if tested and green is not None and (red is None or red > green):
-            problems.append(
-                f"group {group.number}: its first green commit comes before its red one"
-            )
-    for task in tasks.values():
+        found, commit_notes, number_text = _flow_commit_problems(ctx, commit, index)
+        problems += found
+        notes += commit_notes
+        if number_text:
+            named.add(number_text)
+    problems += _red_before_green_problems(groups, ctx)
+    for task in ctx.tasks.values():
         if task.done and task.number not in named:
             problems.append(
                 f"tasks.md:{task.line}: task {task.number} is ticked but no commit names it"
@@ -888,6 +1204,56 @@ def drift(root: Path, number: int, change_id: str, cdir: Path) -> list[str]:
     return problems
 
 
+def _unarchived_change_problems(root: Path) -> list[str]:
+    if current_branch(root) != default_branch(root):
+        return []
+    return [
+        f"{default_branch(root)} has the active change {cid}: it was merged without "
+        "`openspec archive`"
+        for cid in tracked_changes(root)
+    ]
+
+
+def _base_check_problems(
+    root: Path, cdir: Path, change_id: str, issue: int | None, base: str
+) -> tuple[list[str], list[str]]:
+    on = on_branch(root)
+    if issue is None or not on or on[1] != change_id:
+        return [
+            f"--base needs the change's branch <n>-{change_id}, not {current_branch(root)}"
+        ], []
+    if not (cdir / "tasks.md").is_file():
+        return [], []
+    groups = parse_tasks((cdir / "tasks.md").read_text())
+    problems = [
+        f"tasks.md:{task.line}: task {task.number} is not ticked"
+        for task in all_tasks(groups)
+        if not task.done
+    ]
+    found, notes = discipline(root, groups, issue, change_id, base)
+    problems += found + missing_tests(root, groups)
+    total = change_production_lines(root, base)
+    if total > MAX_CHANGE_LINES:
+        problems.append(
+            f"the change adds and deletes {total} production lines, more than {MAX_CHANGE_LINES}"
+        )
+    elif total > WARN_CHANGE_LINES:
+        notes.append(
+            f"note: the change adds and deletes {total} production lines, "
+            f"more than {WARN_CHANGE_LINES}"
+        )
+    problems += strict_violations(root, base)
+    verdict, _ = review_state(cdir)
+    log = root / "wiki" / "log.md"
+    if verdict == "APPROVED" and (
+        not log.is_file() or f"#{issue} · {change_id}" not in log.read_text()
+    ):
+        problems.append(
+            f"wiki/log.md has no line for #{issue} · {change_id}: call wiki-generator"
+        )
+    return problems, notes
+
+
 def run_check(
     root: Path,
     change_id: str | None,
@@ -895,15 +1261,8 @@ def run_check(
     remote: bool = False,
     issue: int | None = None,
 ) -> tuple[list[str], list[str]]:
-    problems: list[str] = []
+    problems = _unarchived_change_problems(root)
     notes: list[str] = []
-    on = on_branch(root)
-    if current_branch(root) == default_branch(root):
-        problems += [
-            f"{default_branch(root)} has the active change {cid}: it was merged without "
-            "`openspec archive`"
-            for cid in tracked_changes(root)
-        ]
     if change_id is None:
         if base or remote:
             raise SddError(
@@ -913,45 +1272,43 @@ def run_check(
     cdir = change_path(root, change_id)
     if cdir is None:
         raise SddError(f"no change {change_id} in openspec/changes/")
-    formatted = format_problems(cdir)
-    problems += formatted
+    problems += format_problems(cdir)
     if (cdir / "tasks.md").is_file():
         problems += traceability(cdir)
     if cdir.parent.name != "archive":
         problems += validate(root, change_id)
+    on = on_branch(root)
     issue = issue or (on[0] if on and on[1] == change_id else None)
     if base:
-        if issue is None or not on or on[1] != change_id:
-            problems.append(
-                f"--base needs the change's branch <n>-{change_id}, not {current_branch(root)}"
-            )
-        elif (cdir / "tasks.md").is_file():
-            groups = parse_tasks((cdir / "tasks.md").read_text())
-            problems += [
-                f"tasks.md:{task.line}: task {task.number} is not ticked"
-                for task in all_tasks(groups)
-                if not task.done
-            ]
-            found, notes = discipline(root, groups, issue, change_id, base)
-            problems += found + missing_tests(root, groups)
-            verdict, _ = review_state(cdir)
-            log = root / "wiki" / "log.md"
-            if verdict == "APPROVED" and (
-                not log.is_file() or f"#{issue} · {change_id}" not in log.read_text()
-            ):
-                problems.append(
-                    f"wiki/log.md has no line for #{issue} · {change_id}: call wiki-generator"
-                )
+        found, notes = _base_check_problems(root, cdir, change_id, issue, base)
+        problems += found
     if remote:
         if issue is None:
             raise SddError(
                 "--remote needs the issue: pass --issue N or work on its branch"
             )
         problems += drift(root, issue, change_id, cdir)
-    return problems, notes
+    problems, exempted = apply_size_exception(cdir, problems)
+    return problems, notes + exempted
 
 
 # --- commands ----------------------------------------------------------------------------
+
+
+def rules_block_range(text: str) -> tuple[int, int] | None:
+    """The (start, end) line indices of the layer's rules block in config.yaml, if present.
+
+    end is the closing marker line, or the file's last line when the block predates it.
+    """
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if RULES_MARKER in line), None)
+    if start is None:
+        return None
+    end = next(
+        (i for i in range(start, len(lines)) if lines[i].strip() == CLOSING_MARKER),
+        len(lines) - 1,
+    )
+    return start, end
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -970,16 +1327,30 @@ def cmd_init(args: argparse.Namespace) -> int:
         print("openspec init --tools none: created openspec/")
     config = root / "openspec" / "config.yaml"
     text = config.read_text() if config.is_file() else "schema: spec-driven\n"
-    if RULES_MARKER in text:
-        print("openspec/config.yaml already has this layer's rules")
+    new_rules = RULES_FILE.read_text()
+    block = rules_block_range(text)
+    if block is not None:
+        start, end = block
+        lines = text.splitlines()
+        current = "\n".join(lines[start : end + 1]) + "\n"
+        if tidy(current) == tidy(new_rules):
+            print("openspec/config.yaml already has this layer's rules")
+            return 0
+        config.write_text(
+            "\n".join(
+                lines[:start] + new_rules.rstrip("\n").split("\n") + lines[end + 1 :]
+            )
+            + "\n"
+        )
+        print("refreshed this layer's rules in openspec/config.yaml")
         return 0
     if re.search(r"(?m)^(rules|operations):", text):
         print(
             "openspec/config.yaml has rules of its own: merge this block into it by hand\n"
         )
-        print(RULES_FILE.read_text())
+        print(new_rules)
         return 1
-    config.write_text(text.rstrip("\n") + "\n\n" + RULES_FILE.read_text())
+    config.write_text(text.rstrip("\n") + "\n\n" + new_rules)
     print("added this layer's rules to openspec/config.yaml")
     return 0
 
