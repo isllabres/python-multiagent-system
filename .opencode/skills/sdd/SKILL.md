@@ -50,7 +50,9 @@ A complete example lives in `examples/add-retry-backoff/`, with the issue body i
   MODIFIED requirement is written out in full.
 - **`design.md`** — always, even for a small change: Context, Goals / Non-Goals, `## Files`
   (`` - `path` — modify `` or `` - `path` — new ``, one per line), Decisions with at least one
-  discarded alternative and why, Risks / Trade-offs, Open Questions.
+  discarded alternative and why, Risks / Trade-offs, Open Questions. More than 10 scenarios or
+  an expected 500 production lines: split the change, or add a `## Size exception` naming the
+  reason the person approved — see "The size budget" below.
 - **`tasks.md`** — one group per requirement, headed `## N. Requirement: <exact name>`; every
   task starts with its kind:
 
@@ -61,6 +63,12 @@ A complete example lives in `examples/add-retry-backoff/`, with the issue body i
   | `[code]` | The minimum that makes the group's tests pass | `green(#n-N.k)` |
   | `[remove]` | A REMOVED requirement: deletes its code and its tests | `remove(#n-N.k)` |
 
+  **A group holds one or more slices.** A slice is a run of `[test]`/`[guard]` tasks followed by
+  the `[code]` task that closes it; a `[code]` task follows at most three `[test]` tasks since
+  its group's previous `[code]` task, and no `[test]`/`[guard]` task may come after the group's
+  *last* `[code]` task. Write several small slices — test, test, test, code, test, test, code —
+  rather than every test of a group before its one big green commit.
+
   **Not every change needs delta specs.** A pure refactor, a tooling or a docs change has no
   observable behaviour to state, so it carries no `specs/` artifact: only `[guard]` tasks
   (preserving behaviour) and `[code]` tasks, never `[test]`. Decide this in `/create-issue`'s
@@ -68,6 +76,35 @@ A complete example lives in `examples/add-retry-backoff/`, with the issue body i
   `sdd.py skip-specs <id>` (`--off` to undo it), which sets `skip_specs: true` in the change's
   `.openspec.yaml` so OpenSpec accepts zero deltas; it refuses while `specs/` still has files.
   Pulling a change with no `specs/` files sets the same flag automatically.
+
+## The size budget
+
+`sdd.py check` bounds how large a change may grow, counting added-plus-deleted lines of
+production source files (never tests, fixtures, specs, docs or lock files) from
+`git diff --numstat -M`:
+
+| Limit | Past it |
+|---|---|
+| 200 production lines per green commit | reported |
+| 250 production lines in the whole change | a note |
+| 500 production lines in the whole change | reported |
+| 3 `[test]` tasks per `[code]` task (per slice) | reported |
+| 10 scenarios in the change's delta specs | reported |
+
+A change that must stay larger declares why in a `## Size exception` section of `design.md`,
+with text — an empty section excuses nothing. The person approves it with the rest of the
+change at the first gate; it turns the green-line, change-line and scenario problems above into
+`note: size exception: …` lines. It never covers the slice rule or the strict rules below.
+
+## Strict rules on touched code
+
+`sdd.py check --base` also runs Ruff's bugbear, complexity and simplification rules (`B`, `C90`,
+`PLR0911`, `PLR0912`, `PLR0913`, `PLR0915`, `SIM`) on the production `.py` files a change
+modified, and reports a violation only when a line the change added falls inside the function
+it names, or inside the violation's own rows — a complex function the change never touches
+stays untouched debt, paid only when the change itself reaches into it. This is independent of
+the project's own Ruff selection and CI, which stay as they are. A `# noqa` on code the change
+touches names the rule and the reason.
 
 ## Writing the tests
 
@@ -111,6 +148,7 @@ The reviewer writes `openspec/changes/<id>/review.md`. C1–C4 come from
 | C6 | Suite and tooling green: pytest, `ruff check`, `ruff format --check`, mypy (advisory) |
 | C7 | Python quality against `python-standards`, no blocker open |
 | C8 | Clean change: no scope beyond the requirements, no hardcoded green, no debug leftovers, nothing flaky |
+| C9 | Reviewable: size budget and strict rules clean in `sdd.py check --base` (or excused by an approved `## Size exception`); a `# noqa` on the touched code names a reason |
 
 ```markdown
 # Review — #<n> <change-id>
@@ -118,7 +156,7 @@ The reviewer writes `openspec/changes/<id>/review.md`. C1–C4 come from
 **Verdict:** APPROVED | CHANGES_REQUESTED
 
 ## Checkpoints
-- [x] C1 …   (one line each, C1–C8)
+- [x] C1 …   (one line each, C1–C9)
 
 ## Findings
 | # | Severity | Where | What is wrong | Consequence | Expected | Requirement |
@@ -141,7 +179,7 @@ the exit status is 1 if there is any.
 
 | Command | Does |
 |---|---|
-| `init` | Set up `openspec/` (`openspec init --tools none`) and add this layer's rules to its `config.yaml` |
+| `init` | Set up `openspec/` (`openspec init --tools none`); add this layer's rules to its `config.yaml`, or refresh them when they are outdated |
 | `body [--change ID] [--out F]` | The issue body for a change |
 | `branch N` | The branch for issue N: `<n>-<change-id>` |
 | `skip-specs ID [--off]` | Mark a change as needing no delta specs, or undo it |
@@ -149,7 +187,7 @@ the exit status is 1 if there is any.
 | `diff N` | Where the mirror and the issue differ |
 | `stale N` / `stale --all` | Why an open issue's change may no longer apply: validation, files the design modifies, living specs changed since the issue, a closed issue |
 | `status [--brief]` | Where the work stands, from disk and git only (the SessionStart hook) |
-| `check [--change ID] [--base B] [--remote]` | Format and traceability; `--base` adds ticks, commit discipline, tests that exist and the wiki line; `--remote` adds drift from the issue |
+| `check [--change ID] [--base B] [--remote]` | Format, traceability, slices and the scenario budget; `--base` adds ticks, commit discipline, the size budget, the strict rules on touched code and the wiki line; `--remote` adds drift from the issue |
 | `tokenomics N` | Append issue N's round count and a cumulative token/cost snapshot (from `opencode stats`) to `tokenomics.md`, flagging a cost far above recent history |
 | `stop-gate` | The Stop hook: exit 2 when work marked as done fails its checks |
 

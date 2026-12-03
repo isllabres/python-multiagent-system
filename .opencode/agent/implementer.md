@@ -34,13 +34,15 @@ write and the rubric the reviewer checks you against.
   `red(#n-N.k): <the behaviour it expects>`.
 - **`[guard]`** — write or locate the test; it must pass now. Tick it and commit
   `guard(#n-N.k): <the behaviour it protects>`.
-- **`[code]`** — the minimum that makes the group's tests pass. Before you commit, run on what
-  you touched: `uv run ruff check .`, `uv run ruff format --check <paths>`,
-  `uv run mypy <paths>` (advisory: report it, never silence it), `uv run pytest -q`. Read your
-  own diff as the reviewer will. Never touch a test, a fixture or `conftest.py`. Tick it and
-  commit `green(#n-N.k): <the change>`. When a choice between alternatives is not obvious from
-  the diff, add a blank line and up to three lines on what you chose and why: wiki-generator
-  reads them.
+- **`[code]`** — the minimum that makes the group's tests pass. If it would change more than 200
+  production lines, do not commit it: append ` — BLOCKED: needs ~<n> production lines, over the
+  200 budget` to the task and reply `blocked`, so the manager splits the slice instead. Before
+  you commit, run on what you touched: `uv run ruff check .`, `uv run ruff format --check
+  <paths>`, `uv run mypy <paths>` (advisory: report it, never silence it), `uv run pytest -q`.
+  Read your own diff as the reviewer will. Never touch a test, a fixture or `conftest.py`. Tick
+  it and commit `green(#n-N.k): <the change>`. When a choice between alternatives is not
+  obvious from the diff, add a blank line and up to three lines on what you chose and why:
+  wiki-generator reads them.
 - **`[remove]`** — delete the requirement's code and its tests; tick; commit
   `remove(#n-N.k): <what goes>`.
 
@@ -65,6 +67,14 @@ you do not understand why one is a problem, say so instead of guessing a fix.
   assertion, in a `red(#n-N.k)` commit with the same `Review:` line.
 - **You disagree**: write why under `## Replies to review` in `tasks.md`
   (`- round <k> #<finding>: <reason>`). Both positions reach the person in the PR.
+
+## Before you reply done
+
+For each requirement that takes numbers, text, dates or collections from outside, probe the
+boundary classes `python-standards` names (NaN/infinite, negative or zero, blank text,
+impossible dates, duplicates, future records) from a scratch script outside the repository. A
+class with no scenario to cover it is a gap, not code you quietly test yourself: append
+` — BLOCKED: no scenario for <boundary class>` to the task and reply `blocked`.
 
 ## Your reply
 
