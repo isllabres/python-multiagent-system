@@ -61,6 +61,27 @@ rule.
 - Errors do not pass silently: a function that can fail raises, it does not return `None` and hope
   the caller checks.
 
+## Validating input
+
+- For a value from outside (a request, a file, a CLI argument, another service), validate the
+  boundary classes that apply: NaN or infinite numbers (`math.isfinite`, Pydantic `FiniteFloat`
+  or `allow_inf_nan=False`), negative or zero where only a positive makes sense, blank or
+  whitespace-only text (Pydantic `StringConstraints(strip_whitespace=True, min_length=1)`),
+  impossible calendar dates (parse into `datetime.date`, which raises on one, rather than storing
+  three loose integers), duplicate entries where the domain needs uniqueness (`len(set(...)) ==
+  len(...)`), and a record dated after the reference date where that cannot happen. *Why: these
+  five classes have each cost a review round after shipping unvalidated.*
+- Validate once at the boundary; inside, assume the value is valid (see "Errors and resources").
+
+## Strict rules on touched code
+
+`sdd.py check --base` runs Ruff's `B` (bugbear), `C90` (complexity), `PLR0911`/`PLR0912`/
+`PLR0913`/`PLR0915` (too many returns, branches, arguments, statements — Ruff's defaults: 6, 12,
+5, 50) and `SIM` (simplify) rules on the production `.py` files a change touches, and reports a
+violation only where the change added a line inside it. Keep a touched function under these
+thresholds, or split it; a `# noqa` on code the change touches names the rule and the reason. A
+pre-existing violation the change never reaches is not this change's to fix.
+
 ## Idioms
 
 - Comprehensions and generator expressions where they read better than the loop, and the loop where

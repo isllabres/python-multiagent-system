@@ -81,7 +81,8 @@ writes `review.md` and replies:
    ```
 
    Anything they report goes back to its owner: the wiki to `wiki-generator`, the rest to
-   `implementer` through a review round.
+   `implementer` through a review round. A `note:` line — a config file touched, the size
+   budget, or `note: size exception: …` — is yours to carry into the PR, not a problem to fix.
 3. `sdd.py tokenomics $ARGUMENTS` appends this issue's round count and a cumulative token/cost
    snapshot — sourced from `opencode stats`, never counted by this layer itself — to
    `tokenomics.md`, for comparing cost across issues over time.
@@ -96,6 +97,8 @@ writes `review.md` and replies:
    - <requirement>: <its scenarios and their tests>
    ## Review
    - Verdict, checkpoints, rounds, disagreements (both positions)
+   ## Size
+   - <any size-budget note from `sdd.py check`, or the `## Size exception` reason — omit if none>
    ## Wiki
    - <pages touched, or none>
    ## Tokenomics

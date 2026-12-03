@@ -61,6 +61,19 @@ else:
     sys.exit(2)
 """
 TEST_CLIENT = "def test_server_error_is_retried(): ...\n\n\ndef test_retries_are_exhausted(): ...\n"
+MINIMAL_PROPOSAL = (
+    "# Proposal\n\n## Why\n\nx\n\n## What Changes\n\n- x\n\n## Out of scope\n\n- x\n"
+)
+MINIMAL_DESIGN = "# Design\n\n## Files\n\n- `src/x.py` — modify\n"
+COMPLEX_FUNCTION = (
+    "def classify(x):\n"
+    + "\n".join(
+        f"    {'if' if i == 0 else 'elif'} x == {i}:\n        return {i}"
+        for i in range(10)
+    )
+    + "\n    return -1\n"
+)
+LEGACY_11 = COMPLEX_FUNCTION.replace("classify", "legacy")
 
 
 def git(root: Path, *args: str) -> str:
@@ -152,15 +165,14 @@ def cli(root: Path, *args: str, stdin: str | None = None) -> tuple[int, str, str
     return done.returncode, done.stdout, done.stderr
 
 
-def implement(root: Path) -> Path:
-    """The branch 12-add-retry-backoff, built red before green, with every task ticked."""
+def start_change(root: Path) -> tuple[str, str]:
+    """Pull #12 onto its branch and commit both red tasks of group 1, tasks.md ticked to 1.3."""
     git(root, "switch", "-q", "-c", f"12-{CHANGE}")
     assert cli(root, "pull", "12")[0] == 0
     git(root, "add", "openspec")
     git(root, "commit", "-q", "-m", f"spec(#12): pull change {CHANGE}")
-    tasks_path = root / "openspec" / "changes" / CHANGE / "tasks.md"
-    tasks = tasks_path.read_text()
     tasks_file = f"openspec/changes/{CHANGE}/tasks.md"
+    tasks = (root / tasks_file).read_text()
     tasks = tick(tasks, "1.1", note=" — red: AssertionError: 1 attempt, expected 3")
     commit(
         root,
@@ -173,13 +185,53 @@ def implement(root: Path) -> Path:
         "red(#12-1.2): give up after three 503s",
         {tasks_file: tasks, "tests/conftest.py": ""},
     )
-    tasks = tick(tasks, "1.3")
+    return tasks_file, tick(tasks, "1.3")
+
+
+def implement(root: Path, client_body: str = "x = 1\n") -> Path:
+    """The branch 12-add-retry-backoff, built red before green, with every task ticked."""
+    tasks_file, tasks = start_change(root)
     commit(
         root,
         "green(#12-1.3): retry 5xx in HttpClient.get",
-        {"src/client.py": "x = 1\n", tasks_file: tasks},
+        {"src/client.py": client_body, tasks_file: tasks},
     )
     return root / "openspec" / "changes" / CHANGE
+
+
+def scenario_change(root: Path, change_id: str, count: int) -> Path:
+    """A well-formed change whose single requirement holds `count` scenarios, in slices of 3."""
+    scenarios = [f"Case {i}" for i in range(1, count + 1)]
+    spec_lines = [
+        "# Spec Delta",
+        "",
+        "## ADDED Requirements",
+        "",
+        "### Requirement: Validate everything",
+        "",
+    ]
+    for scenario in scenarios:
+        spec_lines += [f"#### Scenario: {scenario}", ""]
+    task_lines = ["# Tasks", "", "## 1. Requirement: Validate everything", ""]
+    number = 0
+    slice_size = 3
+    for start in range(0, count, slice_size):
+        for scenario in scenarios[start : start + slice_size]:
+            number += 1
+            task_lines.append(
+                f"- [ ] 1.{number} [test] `tests/test_x.py::test_{number}` — Scenario: {scenario}"
+            )
+        number += 1
+        task_lines.append(
+            f"- [ ] 1.{number} [code] Implement slice {start // slice_size + 1}"
+        )
+    change = root / "openspec" / "changes" / change_id
+    (change / "specs" / "thing").mkdir(parents=True)
+    (change / "proposal.md").write_text(MINIMAL_PROPOSAL)
+    (change / "design.md").write_text(MINIMAL_DESIGN)
+    (change / "tasks.md").write_text("\n".join(task_lines) + "\n")
+    (change / "specs" / "thing" / "spec.md").write_text("\n".join(spec_lines) + "\n")
+    return change
 
 
 # --- the issue body and the mirror ------------------------------------------------------
@@ -372,6 +424,137 @@ def test_a_test_task_after_a_code_task_is_reported(tmp_path: Path) -> None:
     assert any("1.4 come after a [code] task" in p for p in sdd.traceability(change))
 
 
+# --- task slices --------------------------------------------------------------------------
+
+
+def test_a_code_task_after_three_tests_passes(tmp_path: Path) -> None:
+    change = tmp_path / "slices"
+    (change / "specs" / "thing").mkdir(parents=True)
+    (change / "specs" / "thing" / "spec.md").write_text(
+        "# Spec Delta\n\n## ADDED Requirements\n\n### Requirement: Three things\n\n"
+        "#### Scenario: One\n\n#### Scenario: Two\n\n#### Scenario: Three\n"
+    )
+    (change / "tasks.md").write_text(
+        "# Tasks\n\n## 1. Requirement: Three things\n\n"
+        "- [ ] 1.1 [test] `tests/test_x.py::test_one` — Scenario: One\n"
+        "- [ ] 1.2 [test] `tests/test_x.py::test_two` — Scenario: Two\n"
+        "- [ ] 1.3 [test] `tests/test_x.py::test_three` — Scenario: Three\n"
+        "- [ ] 1.4 [code] Implement it\n"
+    )
+    assert sdd.traceability(change) == []
+
+
+def test_a_code_task_after_four_tests_is_reported(tmp_path: Path) -> None:
+    change = tmp_path / "slices"
+    (change / "specs" / "thing").mkdir(parents=True)
+    (change / "specs" / "thing" / "spec.md").write_text(
+        "# Spec Delta\n\n## ADDED Requirements\n\n### Requirement: Four things\n\n"
+        "#### Scenario: One\n\n#### Scenario: Two\n\n#### Scenario: Three\n\n"
+        "#### Scenario: Four\n"
+    )
+    (change / "tasks.md").write_text(
+        "# Tasks\n\n## 1. Requirement: Four things\n\n"
+        "- [ ] 1.1 [test] `tests/test_x.py::test_one` — Scenario: One\n"
+        "- [ ] 1.2 [test] `tests/test_x.py::test_two` — Scenario: Two\n"
+        "- [ ] 1.3 [test] `tests/test_x.py::test_three` — Scenario: Three\n"
+        "- [ ] 1.4 [test] `tests/test_x.py::test_four` — Scenario: Four\n"
+        "- [ ] 1.5 [code] Implement it\n"
+    )
+    assert any(
+        "[code] task 1.5 follows 4 [test] tasks, more than 3" in p
+        for p in sdd.traceability(change)
+    )
+
+
+def test_two_slices_in_one_group_pass(repo: Path) -> None:
+    files = {
+        "proposal.md": (EXAMPLE / "proposal.md").read_text(),
+        "design.md": (EXAMPLE / "design.md").read_text(),
+        "tasks.md": (
+            "# Tasks\n\n## 1. Requirement: Retry server errors\n\n"
+            "- [ ] 1.1 [test] `tests/test_client.py::test_server_error_is_retried` "
+            "— Scenario: Retry a 503\n"
+            "- [ ] 1.2 [code] Retry 5xx in HttpClient.get\n"
+            "- [ ] 1.3 [test] `tests/test_client.py::test_retries_are_exhausted` "
+            "— Scenario: Retries are exhausted\n"
+            "- [ ] 1.4 [code] Give up after three attempts\n"
+        ),
+        "specs/http-client/spec.md": (
+            "# Spec Delta\n\n## ADDED Requirements\n\n### Requirement: Retry server errors\n\n"
+            "#### Scenario: Retry a 503\n\n#### Scenario: Retries are exhausted\n"
+        ),
+    }
+    publish(repo, 20, sdd.render_body("two-slices", files))
+    git(repo, "switch", "-q", "-c", "20-two-slices")
+    assert cli(repo, "pull", "20")[0] == 0
+    git(repo, "add", "openspec")
+    git(repo, "commit", "-q", "-m", "spec(#20): pull change two-slices")
+    tasks_file = "openspec/changes/two-slices/tasks.md"
+    tasks = (repo / tasks_file).read_text()
+    tasks = tick(tasks, "1.1")
+    commit(
+        repo,
+        "red(#20-1.1): retry a 503",
+        {"tests/test_client.py": TEST_CLIENT, tasks_file: tasks},
+    )
+    tasks = tick(tasks, "1.2")
+    commit(
+        repo,
+        "green(#20-1.2): retry 5xx in HttpClient.get",
+        {"src/client.py": "x = 1\n", tasks_file: tasks},
+    )
+    tasks = tick(tasks, "1.3")
+    commit(
+        repo,
+        "red(#20-1.3): give up after three 503s",
+        {tasks_file: tasks, "tests/conftest.py": ""},
+    )
+    tasks = tick(tasks, "1.4")
+    commit(
+        repo,
+        "green(#20-1.4): give up after three attempts",
+        {"src/client.py": "x = 2\n", tasks_file: tasks},
+    )
+    assert cli(repo, "check", "--base", "main")[:2] == (0, "check ok\n")
+
+
+# --- the scenario budget ------------------------------------------------------------------
+
+
+def test_a_change_of_10_scenarios_passes(repo: Path) -> None:
+    scenario_change(repo, "scenario-budget", 10)
+    assert cli(repo, "check", "--change", "scenario-budget")[:2] == (0, "check ok\n")
+
+
+def test_a_change_of_11_scenarios_is_reported(repo: Path) -> None:
+    scenario_change(repo, "scenario-budget", 11)
+    code, out, _ = cli(repo, "check", "--change", "scenario-budget")
+    assert code == 1 and "11 scenarios, more than 10" in out
+
+
+def test_an_empty_size_exception_excuses_nothing(repo: Path) -> None:
+    change = scenario_change(repo, "scenario-budget", 11)
+    (change / "design.md").write_text(MINIMAL_DESIGN + "\n## Size exception\n")
+    code, out, _ = cli(repo, "check", "--change", "scenario-budget")
+    assert code == 1 and "11 scenarios, more than 10" in out
+
+
+def test_a_size_exception_turns_size_problems_into_notes(repo: Path) -> None:
+    change = scenario_change(repo, "scenario-budget", 11)
+    (change / "design.md").write_text(
+        MINIMAL_DESIGN
+        + "\n## Size exception\n\nPorted verbatim from a pinned source.\n"
+    )
+    code, out, _ = cli(repo, "check", "--change", "scenario-budget")
+    assert code == 0
+    assert any(
+        line.startswith("note: size exception:")
+        and "11 scenarios, more than 10" in line
+        for line in out.splitlines()
+    )
+    assert out.strip().endswith("check ok")
+
+
 def test_a_removed_requirement_needs_a_remove_task(tmp_path: Path) -> None:
     change = tmp_path / CHANGE
     shutil.copytree(EXAMPLE, change)
@@ -551,6 +734,122 @@ def test_an_approved_review_needs_its_wiki_line(repo: Path) -> None:
         {"wiki/log.md": f"- 2026-10-07 · #12 · {CHANGE} · Retry\n"},
     )
     assert cli(repo, "check", "--base", "main")[0] == 0
+
+
+def test_a_green_commit_of_200_production_lines_passes(repo: Path) -> None:
+    body = "\n".join(f"x{i} = {i}" for i in range(200)) + "\n"
+    implement(repo, client_body=body)
+    assert cli(repo, "check", "--base", "main")[:2] == (0, "check ok\n")
+
+
+def test_a_green_commit_of_201_production_lines_is_reported(repo: Path) -> None:
+    body = "\n".join(f"x{i} = {i}" for i in range(201)) + "\n"
+    implement(repo, client_body=body)
+    out = cli(repo, "check", "--base", "main")[1]
+    assert "changes 201 production lines, more than 200" in out
+
+
+def test_test_and_fixture_lines_are_not_counted(repo: Path) -> None:
+    git(repo, "switch", "-q", "-c", f"12-{CHANGE}")
+    assert cli(repo, "pull", "12")[0] == 0
+    git(repo, "add", "openspec")
+    git(repo, "commit", "-q", "-m", f"spec(#12): pull change {CHANGE}")
+    tasks_file = f"openspec/changes/{CHANGE}/tasks.md"
+    tasks = (repo / tasks_file).read_text()
+    tasks = tick(tasks, "1.1")
+    commit(
+        repo,
+        "red(#12-1.1): retry a 503",
+        {"tests/test_client.py": TEST_CLIENT, tasks_file: tasks},
+    )
+    tasks = tick(tasks, "1.2")
+    huge_fixture = "\n".join(f"VALUE_{i} = {i}" for i in range(900)) + "\n"
+    commit(
+        repo,
+        "red(#12-1.2): give up after three 503s",
+        {tasks_file: tasks, "tests/conftest.py": huge_fixture},
+    )
+    tasks = tick(tasks, "1.3")
+    commit(
+        repo,
+        "green(#12-1.3): retry 5xx in HttpClient.get",
+        {"src/client.py": "x = 1\n", tasks_file: tasks},
+    )
+    assert cli(repo, "check", "--base", "main")[:2] == (0, "check ok\n")
+
+
+def test_a_change_of_260_production_lines_gets_a_note(repo: Path) -> None:
+    tasks_file, tasks = start_change(repo)
+    first_130 = "\n".join(f"x{i} = {i}" for i in range(130)) + "\n"
+    commit(
+        repo,
+        "green(#12-1.3): retry 5xx in HttpClient.get",
+        {"src/client.py": first_130, tasks_file: tasks},
+    )
+    second_260 = first_130 + "\n".join(f"y{i} = {i}" for i in range(130)) + "\n"
+    commit(
+        repo, "green(#12-1.3): raise the retry budget", {"src/client.py": second_260}
+    )
+    code, out, _ = cli(repo, "check", "--base", "main")
+    assert code == 0
+    assert (
+        "note: the change adds and deletes 260 production lines, more than 250" in out
+    )
+    assert out.strip().endswith("check ok")
+
+
+def chunk_of(n: int) -> str:
+    return "\n".join(f"x{i} = {i}" for i in range(n)) + "\n"
+
+
+def test_a_change_of_501_production_lines_is_reported(repo: Path) -> None:
+    tasks_file, tasks = start_change(repo)
+    first = chunk_of(167)
+    commit(
+        repo,
+        "green(#12-1.3): retry 5xx in HttpClient.get",
+        {"src/client.py": first, tasks_file: tasks},
+    )
+    second = first + chunk_of(167)
+    commit(repo, "green(#12-1.3): raise the retry budget", {"src/client.py": second})
+    third = second + chunk_of(167)
+    commit(repo, "green(#12-1.3): tighten the retry window", {"src/client.py": third})
+    code, out, _ = cli(repo, "check", "--base", "main")
+    assert code == 1
+    assert "the change adds and deletes 501 production lines, more than 500" in out
+
+
+def test_an_untouched_complex_function_is_left_alone(repo: Path) -> None:
+    commit(repo, "add the legacy function", {"src/legacy.py": LEGACY_11})
+    tasks_file, tasks = start_change(repo)
+    appended = LEGACY_11 + "\n\ndef helper():\n    return 1\n"
+    commit(
+        repo,
+        "green(#12-1.3): add a helper near legacy",
+        {"src/client.py": "x = 1\n", "src/legacy.py": appended, tasks_file: tasks},
+    )
+    assert cli(repo, "check", "--base", "main")[:2] == (0, "check ok\n")
+
+
+def test_a_new_complex_function_is_reported(repo: Path) -> None:
+    implement(repo, client_body=COMPLEX_FUNCTION)
+    out = cli(repo, "check", "--base", "main")[1]
+    assert "C901" in out and "src/client.py" in out and "classify" in out
+
+
+def test_a_change_inside_a_complex_function_is_reported(repo: Path) -> None:
+    commit(repo, "add the legacy function", {"src/legacy.py": LEGACY_11})
+    tasks_file, tasks = start_change(repo)
+    extended = LEGACY_11.replace(
+        "    return -1\n", "    elif x == 10:\n        return 10\n    return -1\n"
+    )
+    commit(
+        repo,
+        "green(#12-1.3): widen the legacy branch",
+        {"src/client.py": "x = 1\n", "src/legacy.py": extended, tasks_file: tasks},
+    )
+    out = cli(repo, "check", "--base", "main")[1]
+    assert "C901" in out and "src/legacy.py" in out and "legacy" in out
 
 
 def test_main_must_not_keep_an_unarchived_change(repo: Path) -> None:
@@ -770,6 +1069,42 @@ def test_init_leaves_a_config_with_rules_of_its_own_alone(repo: Path) -> None:
         config.read_text()
         == "schema: spec-driven\nrules:\n  tasks:\n    - Keep tasks small\n"
     )
+
+
+def test_init_refreshes_a_block_without_a_closing_marker(repo: Path) -> None:
+    config = repo / "openspec" / "config.yaml"
+    config.write_text(
+        "schema: spec-driven\n\n"
+        "# python-multiagent-system rules: an old version\n"
+        "rules:\n"
+        "  tasks:\n"
+        "    - Keep tasks small\n"
+    )
+    code, out, _ = cli(repo, "init")
+    assert code == 0 and "refreshed this layer's rules in openspec/config.yaml" in out
+    assert config.read_text() == "schema: spec-driven\n\n" + sdd.RULES_FILE.read_text()
+
+
+def test_init_keeps_the_project_lines_after_the_closing_marker(repo: Path) -> None:
+    config = repo / "openspec" / "config.yaml"
+    config.write_text(
+        "schema: spec-driven\n\n"
+        "# python-multiagent-system rules: an old version\n"
+        "rules:\n"
+        "  tasks:\n"
+        "    - Keep tasks small\n"
+        f"{sdd.CLOSING_MARKER}\n"
+        "context: |\n"
+        "  Write all artifacts in English\n"
+    )
+    assert cli(repo, "init")[0] == 0
+    text = config.read_text()
+    assert text.endswith("context: |\n  Write all artifacts in English\n")
+    block = sdd.rules_block_range(text)
+    assert block is not None
+    start, end = block
+    lines = text.splitlines()
+    assert "\n".join(lines[start : end + 1]) + "\n" == sdd.RULES_FILE.read_text()
 
 
 # --- the real CLI -----------------------------------------------------------------------

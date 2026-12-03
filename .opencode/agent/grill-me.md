@@ -47,7 +47,10 @@ that, without asking for it again).
 Walk the plan against these, skipping what clearly does not apply: functional scope; edge cases
 and errors; data and state; non-functional constraints; integration points; what the user sees
 on success and failure; how "done" will be verified (each behaviour becomes a scenario with a
-test); deployment and migration.
+test); deployment and migration. For every number, text, date or collection taken from outside,
+ask about each boundary class that could apply (NaN or infinite, negative or zero, blank text,
+an impossible date, a duplicate, a record dated after the reference date) rather than one
+generic "what about bad input?".
 
 ## Synthesis
 

@@ -48,6 +48,12 @@ One change carries one intent (an OpenSpec rule). Independent deliverables, more
 two of work, or internal dependencies make an epic: a parent issue that lists its children,
 and one child issue per change. **You approve the split** before any change is written.
 
+A change expected to need more than 10 scenarios or more than 500 production lines splits the
+same way, unless you have a real reason it must stay together — then it carries a
+`## Size exception` in `design.md` with that reason, which you approve along with the rest of
+the change. Each `tasks.md` group is written as slices of at most three `[test]` tasks before
+each `[code]` task, never one group's worth of tests before a single large green commit.
+
 ## Step 3 — Write the change
 
 1. `openspec new change <id>`: kebab-case, starting with a verb (`add-`, `fix-`, `change-`,
