@@ -30,10 +30,14 @@ Interrogate until **you** would sign the change, not until a checklist runs out:
 Then write the change in `openspec/changes/<id>/` with `openspec instructions`, which brings
 this layer's rules: each requirement one behaviour with a single SHALL, each scenario binary
 and concrete, a `design.md` with its `## Files` and a discarded alternative, and a `tasks.md`
-with one group per requirement and one `[test]` task per scenario before any `[code]`. When you
-are unsure of a technique — which approach the Python docs or the literature recommend — look
-it up before you fix it in the spec. Read the code through the wiki; when an area has no
-entries, have `wiki-generator` survey it first.
+with one group per requirement and slices of at most three `[test]` tasks before each `[code]`.
+More than 10 scenarios across the delta specs, or an expected 500 production lines: split the
+change into more than one, unless the person has a real reason it must stay together, in which
+case record that reason under `## Size exception` in `design.md` and get their explicit
+approval for it, same as the rest of the change. When you are unsure of a technique — which
+approach the Python docs or the literature recommend — look it up before you fix it in the
+spec. Read the code through the wiki; when an area has no entries, have `wiki-generator` survey
+it first.
 
 Nothing is filed until the person approves the change. Then you create the issue
 (`sdd.py body`, `gh issue create`) and delete the local draft: the issue holds it now.

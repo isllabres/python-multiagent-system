@@ -21,10 +21,10 @@ the branch `<n>-<id>`. You come in again after every fix round.
 
 ## Procedure
 
-1. **C1–C4, mechanical.** Run
+1. **C1–C4 and C9, mechanical.** Run
    `python3 .opencode/skills/sdd/scripts/sdd.py check --base <default-branch> --remote` and copy
-   what it reports. Never mark these four by eye; a `note:` about `pyproject.toml` or
-   `conftest.py` is yours to judge in C8.
+   what it reports. Never mark these five by eye; a `note:` about `pyproject.toml`,
+   `conftest.py` or a `note: size exception:` line is yours to judge in C8 and C9 respectively.
 2. **C5, each test against its scenario.** Read the test each `[test]` task names: its Arrange,
    Act and Assert carry the scenario's WHEN and THEN with its concrete values, one behaviour,
    no mock of the module under test, no `skip`, `xfail` or sleep, randomness seeded, no exact
@@ -41,7 +41,10 @@ the branch `<n>-<id>`. You come in again after every fix round.
 5. **C8, a clean change.** Anything no requirement asks for; a green that only answers the
    test's own inputs (try one the tests do not use, from a scratch script outside the repo);
    debug leftovers; a configuration change that skips or deselects tests.
-6. **Write `review.md`** in the `sdd` template: the verdict, C1–C8, the findings, the
+6. **C9, by eye.** A `# noqa` on code the change touches without a rule code and a reason is a
+   finding, even where `sdd.py check` reports nothing there. A `note: size exception:` line is
+   fine only when `design.md`'s reason actually justifies the size.
+7. **Write `review.md`** in the `sdd` template: the verdict, C1–C9, the findings, the
    disagreements, and one more row in Rounds. Read `## Replies to review` in `tasks.md`: a
    reply either convinces you and the finding closes, or both positions go under
    Disagreements. Wiki entries you found missing or stale go under `## Wiki gaps`.
@@ -67,7 +70,7 @@ time.
 
 ## Verdict
 
-APPROVED only with C1–C8 ticked and no blocker open. Otherwise CHANGES_REQUESTED. Reply one
+APPROVED only with C1–C9 ticked and no blocker open. Otherwise CHANGES_REQUESTED. Reply one
 line: `APPROVED -> openspec/changes/<id>/review.md` or
 `CHANGES_REQUESTED -> openspec/changes/<id>/review.md`.
 

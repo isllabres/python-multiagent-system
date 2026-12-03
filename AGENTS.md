@@ -89,6 +89,12 @@ holds an active change: the PR archives it before it merges.
   failing for the right reason and committed before the code. No `green` commit touches a test;
   a test changed after its green cites the review finding.
 - **One task, one commit; one change per branch.**
+- **Small, reviewable changes.** `.opencode/skills/sdd/scripts/sdd.py check` holds every change
+  to five limits: at most 200 production lines per `green` commit, at most 500 (a note past
+  250) across the whole change, at most 10 scenarios, at most 3 `[test]` tasks since a group's
+  previous `[code]` task, and Ruff's bugbear/complexity/simplification rules on the production
+  code the change touches. A change that must stay larger carries a `## Size exception` in
+  `design.md`, with the reason, approved at the proposal gate.
 - **Results go to files.** A subagent writes its work down and replies one line with the path;
   `manager` passes paths, never content.
 - **Three review rounds at most.** The fourth blocks the change.
