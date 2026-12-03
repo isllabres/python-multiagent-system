@@ -6,6 +6,8 @@ been tagged yet; rename it and start a fresh one when cutting a release.
 
 ## Unreleased
 
+## v0.1.0 - 2026-12-03
+
 - Track an installed project's upstream version in `.opencode/layer.json`; `layer_sync.py` pulls
   in a new release with a three-way merge that respects local edits, and sends a local fix
   upstream as an issue with its diff (`propose-upstream`).
