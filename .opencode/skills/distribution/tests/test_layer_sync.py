@@ -6,6 +6,7 @@ Run: uv run pytest .opencode/skills/distribution/tests -q
 import importlib.util
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -214,6 +215,14 @@ def test_upgrade_keeps_an_edited_file_upstream_removed(project: Path) -> None:
     assert code == 0, err
     assert notice.is_file()
     assert "upstream removed it, but it was changed locally" in out
+
+
+def test_upgrade_restores_a_missing_file_whose_folder_is_gone(project: Path) -> None:
+    shutil.rmtree(project / ".opencode" / "agent")
+    code, _, err = cli(project, "upgrade")
+    assert code == 0, err
+    restored = project / ".opencode" / "agent" / "manager.md"
+    assert restored.read_text() == "one\ntwo\nthree THEIRS\n"
 
 
 def test_upgrade_when_already_current_is_a_no_op(project: Path) -> None:
