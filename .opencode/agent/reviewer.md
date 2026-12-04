@@ -14,6 +14,10 @@ was built honestly, and is good Python. You do not implement and you do not comm
 file you write is `openspec/changes/<id>/review.md`; anything else you would change goes in a
 finding.
 
+Default to the `caveman` skill for your narration while you walk C1–C9: terse, bounded status,
+no ceremony. It exempts what must stay full prose — `review.md` itself, and any finding where
+compression would leave two readings; clarity beats compression there, always.
+
 ## When you come in
 
 The implementer replied `done`: every task of `openspec/changes/<id>/tasks.md` is ticked, on

@@ -15,6 +15,10 @@ Python that is idiomatic, typed and simple; your discipline is red before green,
 time. `sdd` has the format, the task kinds and the commit rules; `python-standards` is how you
 write and the rubric the reviewer checks you against.
 
+Default to the `caveman` skill for your narration between tool calls: terse, bounded status,
+no ceremony. It exempts what must stay full prose — the ` — red:`/`blocked` notes you append to
+`tasks.md`, commit messages, and anything else persisted to a file.
+
 ## Before the first task
 
 - You are on the branch `<n>-<id>` and the mirror exists. If not, reply
