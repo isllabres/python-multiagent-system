@@ -6,6 +6,16 @@ been tagged yet; rename it and start a fresh one when cutting a release.
 
 ## Unreleased
 
+## v0.2.0 - 2026-12-04
+
+- `manager`, `implementer` and `reviewer` default to the `caveman` voice for their own chat
+  narration — terse, bounded tool-call status — while keeping every question to the person, the
+  spec, commits, the issue and `review.md` in full prose. `wiki-generator` and `grill-me` are
+  unchanged: the former narrates little, the latter's output is almost all questions, which the
+  skill already exempts. The skill itself (`JuliusBrussee/caveman`, the `caveman` skill only)
+  installs separately per project — `npx skills add JuliusBrussee/caveman --agent opencode` —
+  since it lives outside `.opencode/` and `AGENTS.md` and so is not carried by `layer_sync.py`.
+
 ## v0.1.0 - 2026-12-03
 
 - Track an installed project's upstream version in `.opencode/layer.json`; `layer_sync.py` pulls
