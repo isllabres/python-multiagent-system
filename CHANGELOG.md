@@ -6,6 +6,9 @@ been tagged yet; rename it and start a fresh one when cutting a release.
 
 ## Unreleased
 
+- `layer_sync.py upgrade` no longer crashes with `FileNotFoundError` when a local file and its
+  containing folder were both removed; the folder is recreated before the file is restored.
+
 ## v0.2.0 - 2026-12-04
 
 - `manager`, `implementer` and `reviewer` default to the `caveman` voice for their own chat

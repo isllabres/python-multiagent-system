@@ -220,6 +220,7 @@ def plan_upgrade(root: Path, clone: Path, old_tag: str, new_tag: str) -> Upgrade
                 )
             continue
         if mine_text is None or mine_text == old_text:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(new_text, encoding="utf-8")
             report.updated.append(path)
             continue
