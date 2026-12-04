@@ -15,6 +15,33 @@ idea ── /create-issue ──▶ change in its issue ── /implement-issue 
 
 Three points need a person. Everything between them runs without asking.
 
+## Contents
+
+- [Install into a new project](#install-into-a-new-project)
+  - [Which remote](#which-remote)
+  - [Mixing providers](#mixing-providers)
+  - [Before you start](#before-you-start)
+  - [Upgrading from the Claude Code version](#upgrading-from-the-claude-code-version)
+  - [Keeping it up to date](#keeping-it-up-to-date)
+  - [Sending a fix upstream](#sending-a-fix-upstream)
+  - [Use it](#use-it)
+- [The five agents](#the-five-agents)
+- [How a change flows](#how-a-change-flows)
+  - [1. Write and approve the change: `/create-issue`](#1-write-and-approve-the-change-create-issue)
+  - [2. Implement it: `/implement-issue <n>`](#2-implement-it-implement-issue-n)
+  - [3. Merge: you](#3-merge-you)
+  - [Keeping issues honest](#keeping-issues-honest)
+- [The change](#the-change)
+- [Tests before code](#tests-before-code)
+- [The size budget](#the-size-budget)
+- [The Stop gate](#the-stop-gate)
+- [The wiki is the code map](#the-wiki-is-the-code-map)
+- [Tokenomics](#tokenomics)
+- [Commits](#commits)
+- [Commands and skills](#commands-and-skills)
+- [What you will find in the repository](#what-you-will-find-in-the-repository)
+- [Code quality](#code-quality)
+
 ## Install into a new project
 
 The layer is a set of files you copy into your project. Your project keeps its own git remote:
@@ -95,12 +122,14 @@ opencode providers login openai
 providers list` shows what is already configured. OpenCode reloads config on restart, not
 mid-session: quit and start a new `opencode` session after editing an agent file.
 
-Where to look first: `reviewer`'s checkpoints split into mechanical ones (C1–C4, C6 — transcribed
-from `sdd.py check`, `pytest`, `ruff`, `mypy`, all deterministic) and judgment ones (C5, C7, C8 —
-whether a test proves its scenario, the Python against `python-standards`, a clean scope). Both
-halves run in the same subagent call, on the same model as `manager` by default, so there is no
-free lunch here — but if you want to test a cheaper model on `reviewer` without touching
-`manager`, that mixed workload is exactly where to start measuring (see *Tokenomics* below).
+Where to look first: `reviewer`'s checkpoints split into mechanical ones (C1–C4, C6, and C9's
+`sdd.py check` half — transcribed from `sdd.py check`, `pytest`, `ruff`, `mypy`, all
+deterministic) and judgment ones (C5, C7, C8, and C9's by-eye half — whether a test proves its
+scenario, the Python against `python-standards`, a clean scope, an unjustified `# noqa` or size
+exception). Both halves run in the same subagent call, on the same model as `manager` by
+default, so there is no free lunch here — but if you want to test a cheaper model on `reviewer`
+without touching `manager`, that mixed workload is exactly where to start measuring (see
+*Tokenomics* below).
 
 ### Before you start
 
@@ -226,7 +255,9 @@ files**; then the change becomes the body of a new issue and the local draft is 
   changed meanwhile, it stops and shows you.
 - **Implement.** `implementer` works through `tasks.md`: red, then green, task by task.
 - **Review.** `reviewer` writes `review.md`. Up to three rounds of changes; the fourth blocks the
-  change, labels the issue and comments the history.
+  change, labels the issue and comments the history. A mechanical finding already logged once in
+  the wiki's known-issues page gets named as a lint/ast-grep rule candidate on its second
+  occurrence, not repeated as prose a third time.
 - **Wiki and local PR.** `wiki-generator` updates the wiki once, the checks run, and you see the
   diff, the commits, the review and the wiki pages.
 - **Only with your confirmation:** `openspec archive` (the living specs take the change), push,
@@ -251,8 +282,11 @@ carries them):
 - `proposal.md` — why, what changes, the capabilities, the impact, what is out of scope.
 - `specs/<capability>/spec.md` — `ADDED`/`MODIFIED`/`REMOVED` requirements, each one behaviour
   with a single SHALL, each scenario binary and concrete (`- **WHEN** …` / `- **THEN** …`).
-- `design.md` — always: the files it touches, the decisions with a discarded alternative, risks.
-- `tasks.md` — one group per requirement, one test task per scenario before the code:
+- `design.md` — always: the files it touches, the decisions with a discarded alternative, risks;
+  more than 10 scenarios or an expected 500 production lines needs a `## Size exception` naming
+  the reason the person approved — see *The size budget* below.
+- `tasks.md` — one group per requirement, one test task per scenario before the code, in slices
+  of at most three `[test]` tasks per `[code]` task:
 
 ```markdown
 ## 1. Requirement: Retry server errors
@@ -277,6 +311,18 @@ then reads the history: in every group the `red` commit comes before the `green`
 touch only tests, `green` commits never touch one, a test changed after its green cites the
 review finding, and every ticked task has its commit. `reviewer` reads each test against its
 scenario, looking for anything loosened, skipped or hardcoded.
+
+## The size budget
+
+`sdd.py check` bounds how large a change may grow, counting added-plus-deleted production
+lines from `git diff --numstat` (never tests, specs, docs or lock files): at most 200 per
+`green` commit, 500 across the whole change, 3 `[test]` tasks per `[code]` task, and
+10 scenarios in the delta specs. It also runs Ruff's bugbear, complexity and simplification
+rules (`B`, `C90`, `PLR09xx`, `SIM`) on every production line the change touches, independent of
+the project's own Ruff config. A change that must stay larger declares why in `design.md`'s
+`## Size exception`, approved at the proposal gate; it excuses the line and scenario counts, not
+the slice rule or the strict rules. A `# noqa` on touched code still names its rule code and
+reason — `reviewer`'s C9.
 
 ## The Stop gate
 
